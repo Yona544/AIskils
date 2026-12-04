@@ -591,5 +591,36 @@ class TestMirrors(unittest.TestCase):
                              (CLAUDE / 'repo-changelog' / rel).read_bytes(), rel)
 
 
+class TestFixRound1(TmpCase):
+    def test_noun_forms_still_categorize(self):
+        for base in (GEN, CLAUDE):
+            dp = load('repo-changelog', 'diff_parser.py', base).DiffParser()
+            for msg, cat in [('Improvements to login', 'enhancement'), ('Enhancements for reports', 'enhancement'),
+                             ('Additions to the menu', 'feature'), ('Implementation of cache', 'feature')]:
+                self.assertEqual(dp._categorize_from_message(msg), cat, (base, msg))
+            self.assertEqual(dp._categorize_from_message('Address lookup tweak'), 'other')
+
+    def test_validator_keeps_prompt_named_analysis(self):
+        for base in (GEN, CLAUDE):
+            d = self.tmp / base.name
+            d.mkdir()
+            (d / 'market-analysis.md').write_text('# Role\nYou are an analyst.\n', encoding='utf-8')
+            r = subprocess.run([PY, str(base / 'prompt-factory/scripts/validator.py'), '--dir', str(d)],
+                               capture_output=True, text=True, encoding='utf-8')
+            self.assertIn('Validating 1 prompts', r.stdout, r.stdout + r.stderr)
+            (d / 'market.md').write_text('# Role\nYou are an analyst.\n', encoding='utf-8')
+            r = subprocess.run([PY, str(base / 'prompt-factory/scripts/validator.py'), '--dir', str(d)],
+                               capture_output=True, text=True, encoding='utf-8')
+            self.assertIn('Validating 1 prompts', r.stdout, r.stdout + r.stderr)
+
+    def test_combined_merge_diff_headers_not_counted(self):
+        diff = 'diff --cc f\nindex 1,2..3\n--- a/f\n+++ b/f\n@@@ -1,1 -1,1 +1,1 @@@\n-old\n+new\n'
+        for base in (GEN, CLAUDE):
+            ga = load('repo-changelog', 'git_analyzer.py', base)
+            obj = ga.GitAnalyzer.__new__(ga.GitAnalyzer)
+            self.assertEqual(obj._count_diff_lines(diff, '+'), 1, base)
+            self.assertEqual(obj._count_diff_lines(diff, '-'), 1, base)
+
+
 if __name__ == '__main__':
     unittest.main()

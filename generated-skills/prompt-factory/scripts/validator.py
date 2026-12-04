@@ -480,10 +480,16 @@ Examples:
         # Skip the reports this suite writes next to prompts (they are not prompts),
         # and sort so results come out in the same order on every run
         generated_report_suffixes = ('-validation-report.md', '-analysis.md', '-optimization-report.md')
-        prompt_files = sorted(
-            p for p in prompt_dir.glob('*.md')
-            if p.name != 'batch-generation-report.md' and not p.name.endswith(generated_report_suffixes)
-        )
+        def _is_report(p):
+            if p.name == 'batch-generation-report.md':
+                return True
+            for suffix in generated_report_suffixes:
+                if p.name.endswith(suffix):
+                    # '<stem>-analysis.md' is a report only when '<stem>.md' exists
+                    return (p.parent / (p.name[:-len(suffix)] + '.md')).exists()
+            return False
+
+        prompt_files = sorted(p for p in prompt_dir.glob('*.md') if not _is_report(p))
         print(f"📁 Validating {len(prompt_files)} prompts in: {prompt_dir}")
 
         for prompt_file in prompt_files:

@@ -467,11 +467,11 @@ class DiffParser:
         forms = []
         for word in keywords:
             if word.endswith('e'):
-                forms.append(re.escape(word[:-1]) + r'(?:e|es|ed|ing)')
+                forms.append(re.escape(word[:-1]) + r'(?:e|es|ed|ing|ement|ements|ation|ations|ion|ions)')
             elif word.endswith('y'):
                 forms.append(re.escape(word[:-1]) + r'(?:y|ies)')
             else:
-                forms.append(re.escape(word) + r'(?:s|es|ed|ing)?')
+                forms.append(re.escape(word) + r'(?:s|es|ed|ing|ition|itions|ation|ations|ment|ments)?')
         return re.search(r'\b(?:' + '|'.join(forms) + r')\b', message_lower) is not None
 
     def _humanize_description(self, text: str) -> str:

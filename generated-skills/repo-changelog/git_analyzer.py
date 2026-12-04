@@ -287,7 +287,7 @@ class GitAnalyzer:
         count = 0
         in_hunk = True  # a bare snippet without file headers is all content
         for line in diff.split('\n'):
-            if line.startswith('diff --git '):
+            if line.startswith(('diff --git ', 'diff --cc ', 'diff --combined ')):
                 in_hunk = False  # '--- a/x' and '+++ b/x' file headers follow
             elif line.startswith('@@'):
                 in_hunk = True
