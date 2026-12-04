@@ -27,7 +27,7 @@ class PromptGenerator:
 
     def load_responses(self, filepath: str) -> Dict[str, Any]:
         """Load questionnaire responses from JSON file."""
-        with open(filepath, 'r') as f:
+        with open(filepath, 'r', encoding='utf-8') as f:
             return json.load(f)
 
     def load_preset(self, preset_name: str) -> Dict[str, Any]:
@@ -718,9 +718,10 @@ Apply this configuration to all responses. Maintain this role and follow these s
 def create_markdown_document(result: Dict[str, Any], mode: str) -> str:
     """Create complete markdown document with prompt(s) and instructions."""
     metadata = result['metadata']
-    role = metadata['role']
-    domain = metadata.get('domain', 'General')
-    output_type = metadata.get('output_type', 'Comprehensive')
+    # generate() stores None for answers that were not given
+    role = metadata.get('role') or 'Expert AI Assistant'
+    domain = metadata.get('domain') or 'General'
+    output_type = metadata.get('output_type') or 'Comprehensive'
 
     doc = f"""# {role} Mega-Prompt
 
@@ -879,7 +880,7 @@ Examples:
     markdown_doc = create_markdown_document(result, args.mode)
 
     # Write output
-    with open(args.output, 'w') as f:
+    with open(args.output, 'w', encoding='utf-8') as f:
         f.write(markdown_doc)
 
     print(f"\n✅ Mega-prompt generated successfully!")

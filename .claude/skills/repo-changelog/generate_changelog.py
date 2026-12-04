@@ -442,7 +442,9 @@ def main() -> int:
 
     # Show statistics
     stats = result['stats']
-    log(f"Found {stats['total_changes']} changes from {stats['total_commits']} commits", args)
+    n_changes, n_commits = stats['total_changes'], stats['total_commits']
+    log(f"Found {n_changes} {'change' if n_changes == 1 else 'changes'} from "
+        f"{n_commits} {'commit' if n_commits == 1 else 'commits'}", args)
     if args.verbose:
         for cat, count in stats.get('by_category', {}).items():
             log(f"  - {cat}: {count}", args, 'verbose')

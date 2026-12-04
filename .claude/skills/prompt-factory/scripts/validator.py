@@ -447,7 +447,7 @@ Examples:
             parser.error(f"Prompt file not found: {args.prompt}")
 
         print(f"📝 Validating: {prompt_file.name}")
-        prompt_text = prompt_file.read_text()
+        prompt_text = prompt_file.read_text(encoding='utf-8')
         result = validator.validate(prompt_text, args.format)
 
         # Print result
@@ -467,7 +467,7 @@ Examples:
         # Create readable report
         report_text = create_validation_report(result, prompt_file)
         report_file = prompt_file.parent / f"{prompt_file.stem}-validation-report.md"
-        report_file.write_text(report_text)
+        report_file.write_text(report_text, encoding='utf-8')
         print(f"\n📋 Report: {report_file}")
 
         results.append(result)
@@ -477,12 +477,18 @@ Examples:
         if not prompt_dir.exists():
             parser.error(f"Directory not found: {args.dir}")
 
-        prompt_files = list(prompt_dir.glob('*.md'))
+        # Skip the reports this suite writes next to prompts (they are not prompts),
+        # and sort so results come out in the same order on every run
+        generated_report_suffixes = ('-validation-report.md', '-analysis.md', '-optimization-report.md')
+        prompt_files = sorted(
+            p for p in prompt_dir.glob('*.md')
+            if p.name != 'batch-generation-report.md' and not p.name.endswith(generated_report_suffixes)
+        )
         print(f"📁 Validating {len(prompt_files)} prompts in: {prompt_dir}")
 
         for prompt_file in prompt_files:
             print(f"\n📝 {prompt_file.name}...")
-            prompt_text = prompt_file.read_text()
+            prompt_text = prompt_file.read_text(encoding='utf-8')
             result = validator.validate(prompt_text, args.format)
 
             status = "✅" if result['passed'] else "❌"
@@ -503,7 +509,7 @@ Examples:
             'results': results
         }
 
-        with open(args.report, 'w') as f:
+        with open(args.report, 'w', encoding='utf-8') as f:
             json.dump(report_data, f, indent=2)
 
         print(f"\n📊 JSON Report: {args.report}")
@@ -518,7 +524,7 @@ Examples:
     print(f"Total: {len(results)}")
     print(f"✅ Passed: {passed}")
     print(f"❌ Failed: {failed}")
-    print(f"Success Rate: {(passed / len(results) * 100):.1f}%")
+    print(f"Success Rate: {(passed / len(results) * 100 if results else 0):.1f}%")
 
     # Exit with error if requested
     if args.fail_on_error and failed > 0:

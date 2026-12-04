@@ -311,15 +311,18 @@ class ChangelogGenerator:
             # Step 2a: Use AI interpretation for ambiguous changes if enabled
             if self.ai_enabled:
                 enhanced_changes = []
+                ai_cache: Dict[str, Any] = {}  # one request per commit, not one per change
                 for change in diff_changes:
                     # Try AI interpretation for low confidence or diff_analysis source
                     if change.get('confidence') == 'low' or change.get('source') == 'diff_analysis':
-                        ai_result = self.ai_interpreter.interpret_commit({
-                            'hash': commit.get('hash', ''),
-                            'subject': commit.get('subject', ''),
-                            'diff': commit.get('diff', ''),
-                            'files_changed': commit.get('files_changed', [])
-                        })
+                        if 'result' not in ai_cache:
+                            ai_cache['result'] = self.ai_interpreter.interpret_commit({
+                                'hash': commit.get('hash', ''),
+                                'subject': commit.get('subject', ''),
+                                'diff': commit.get('diff', ''),
+                                'files_changed': commit.get('files_changed', [])
+                            })
+                        ai_result = ai_cache['result']
                         if ai_result and ai_result.get('confidence') == 'high':
                             # Use AI-enhanced result
                             enhanced_changes.append(ai_result)
@@ -621,7 +624,8 @@ def main() -> int:
         # If no client available, offer to set up
         if not ai_client:
             ai_enabled = False
-            if not args.quiet:
+            # --stdout output is meant to be piped: the interactive banner would end up in it
+            if not args.quiet and not args.stdout:
                 _offer_ai_setup()
 
     # Initialize generator
@@ -678,7 +682,9 @@ def main() -> int:
 
     # Show statistics
     stats = result['stats']
-    log(f"Found {stats['total_changes']} changes from {stats['total_commits']} commits", args)
+    n_changes, n_commits = stats['total_changes'], stats['total_commits']
+    log(f"Found {n_changes} {'change' if n_changes == 1 else 'changes'} from "
+        f"{n_commits} {'commit' if n_commits == 1 else 'commits'}", args)
     if args.verbose:
         for cat, count in stats.get('by_category', {}).items():
             log(f"  - {cat}: {count}", args, 'verbose')

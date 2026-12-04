@@ -6,6 +6,7 @@ This is the main entry point for the hook-factory skill.
 """
 
 import os
+import re
 import sys
 import json
 from pathlib import Path
@@ -35,8 +36,8 @@ class HookFactory:
         self.generator = HookGenerator()
         self.validator = HookValidator()
 
-        # Ensure output directory exists
-        self.output_base.mkdir(exist_ok=True)
+        # The output directory is created by _save_package when a hook is written,
+        # so --list and failed requests leave no empty generated-hooks/ behind
 
     def create_hook_from_request(self, request: str) -> Optional[dict]:
         """
@@ -190,13 +191,13 @@ class HookFactory:
 
         # Save hook.json
         hook_json_path = output_dir / 'hook.json'
-        with open(hook_json_path, 'w') as f:
+        with open(hook_json_path, 'w', encoding='utf-8') as f:
             f.write(package.hook_json)
         files['hook.json'] = str(hook_json_path)
 
         # Save README.md
         readme_path = output_dir / 'README.md'
-        with open(readme_path, 'w') as f:
+        with open(readme_path, 'w', encoding='utf-8') as f:
             f.write(package.readme_md)
         files['README.md'] = str(readme_path)
 
@@ -311,7 +312,8 @@ def interactive_mode(factory: HookFactory) -> int:
             return 1
 
         # Generate hook name from event and language
-        hook_name = f"{event_type.lower().replace('tooluse', 'tool_use')}-{language.lower()}"
+        event_slug = re.sub(r'(?<!^)(?=[A-Z])', '_', event_type).lower()  # PostToolUse -> post_tool_use
+        hook_name = f"{event_slug}-{language.lower()}"
 
         # Create HookRequirements
         requirements = HookRequirements(
@@ -598,7 +600,7 @@ def _get_template_for_event(event_type: str) -> str:
     template_map = {
         'PostToolUse': 'post_tool_use_format',
         'SubagentStop': 'subagent_stop_test_runner',
-        'SessionStart': 'session_start_load_context',
+        'SessionStart': 'session_start_context_loader',
         'PreToolUse': 'pre_tool_use_validation',
         'UserPromptSubmit': 'user_prompt_submit_preprocessor',
         'Stop': 'stop_session_cleanup',

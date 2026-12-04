@@ -186,12 +186,24 @@ class ChangeConsolidator:
             # Find similar changes
             similar_group = [change1]
 
+            # SequenceMatcher caches its analysis of seq2, so set it once per change1
+            # and use the cheap upper bounds to skip pairs that cannot reach the threshold
+            desc1 = change1.get('description', '')
+            matcher = SequenceMatcher(None)
+            matcher.set_seq2(desc1.lower())
+
             for j, change2 in enumerate(changes[i + 1:], start=i + 1):
                 if j in used_indices:
                     continue
 
                 # Check if same category and similar description
                 if change1.get('category') == change2.get('category'):
+                    desc2 = change2.get('description', '')
+                    if desc1 and desc2:
+                        matcher.set_seq1(desc2.lower())
+                        if (matcher.real_quick_ratio() < self.similarity_threshold or
+                                matcher.quick_ratio() < self.similarity_threshold):
+                            continue
                     similarity = self._calculate_similarity(
                         change1.get('description', ''),
                         change2.get('description', '')
@@ -277,6 +289,9 @@ class ChangeConsolidator:
         # Items that were both added and removed are flip-flops
         flipflops = added_items.intersection(removed_items)
 
+        # Normalize every description once, not once per (change, other change) pair
+        normalized = {self._normalize_description(c.get('description', '')) for c in changes}
+
         # Filter out flip-flops
         filtered = []
         for change in changes:
@@ -287,7 +302,7 @@ class ChangeConsolidator:
                 continue
 
             # Check for "changed X to Y" and "changed Y to X" patterns
-            if not self._is_reverse_change(change, changes):
+            if not self._is_reverse_change(change, changes, normalized):
                 filtered.append(change)
 
         return filtered
@@ -308,7 +323,8 @@ class ChangeConsolidator:
         return any(kw in desc for kw in remove_keywords)
 
     def _is_reverse_change(self, change: Dict[str, Any],
-                           all_changes: List[Dict[str, Any]]) -> bool:
+                           all_changes: List[Dict[str, Any]],
+                           normalized: Optional[Set[str]] = None) -> bool:
         """
         Check if there's a reverse change that cancels this one out.
 
@@ -318,18 +334,17 @@ class ChangeConsolidator:
         """
         desc = change.get('description', '').lower()
 
+        if normalized is None:
+            normalized = {self._normalize_description(o.get('description', '')) for o in all_changes}
+
         # Check for toggle reversals
         if 'enabled' in desc:
-            reverse = desc.replace('enabled', 'disabled')
-            for other in all_changes:
-                if self._normalize_description(other.get('description', '')) == self._normalize_description(reverse):
-                    return True
+            if self._normalize_description(desc.replace('enabled', 'disabled')) in normalized:
+                return True
 
         if 'disabled' in desc:
-            reverse = desc.replace('disabled', 'enabled')
-            for other in all_changes:
-                if self._normalize_description(other.get('description', '')) == self._normalize_description(reverse):
-                    return True
+            if self._normalize_description(desc.replace('disabled', 'enabled')) in normalized:
+                return True
 
         return False
 
@@ -397,11 +412,13 @@ class ChangeConsolidator:
         """
         category_order = {
             'breaking': 0,
-            'feature': 1,
-            'enhancement': 2,
-            'bugfix': 3,
-            'change': 4,
-            'other': 5
+            'security': 1,  # same order as config.yaml; unlisted categories sorted last
+            'feature': 2,
+            'enhancement': 3,
+            'bugfix': 4,
+            'change': 5,
+            'dependency': 6,
+            'other': 7
         }
 
         confidence_order = {

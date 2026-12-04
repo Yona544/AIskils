@@ -102,10 +102,18 @@ class HookValidator:
 
         # 4.5. Validate event-specific rules (if event type can be determined)
         # Event type is the top-level key in the hook config
-        for event_type in ['PreToolUse', 'PostToolUse', 'SessionStart', 'Stop', 'PrePush', 'UserPromptSubmit', 'SubagentStop']:
-            if event_type in str(hook_config) or (hook_config.get('_metadata', {}).get('event_type') == event_type):
-                issues.extend(self._validate_event_specific_rules(event_type, hook_config))
-                break
+        known_events = ['PreToolUse', 'PostToolUse', 'SessionStart', 'Stop', 'PrePush', 'UserPromptSubmit', 'SubagentStop']
+        meta = hook_config.get('_metadata')
+        meta_event = meta.get('event_type') if isinstance(meta, dict) else None
+        if meta_event in known_events:
+            # Metadata is authoritative; scanning the text can hit a word in a command
+            issues.extend(self._validate_event_specific_rules(meta_event, hook_config))
+        else:
+            config_text = str(hook_config)
+            for event_type in known_events:
+                if event_type in config_text:
+                    issues.extend(self._validate_event_specific_rules(event_type, hook_config))
+                    break
 
         # 5. Validate timeouts
         issues.extend(self._validate_timeouts(hook_config))
@@ -135,6 +143,14 @@ class HookValidator:
             return True, parsed, ""
         except json.JSONDecodeError as e:
             return False, {}, f"Invalid JSON: {str(e)}"
+
+    @staticmethod
+    def _dict_hooks(hook_config: Dict) -> List[Dict]:
+        """The entries of hook_config['hooks'] that are objects (others are reported elsewhere)."""
+        hooks = hook_config.get('hooks', [])
+        if not isinstance(hooks, list):
+            return []
+        return [h for h in hooks if isinstance(h, dict)]
 
     def _validate_structure(self, hook_config: Dict) -> List[ValidationIssue]:
         """Validate hook configuration structure."""
@@ -196,7 +212,8 @@ class HookValidator:
             return issues
 
         for idx, hook in enumerate(hook_config['hooks']):
-            if 'command' not in hook:
+            # Non-object hooks and non-string commands are reported by _validate_structure
+            if not isinstance(hook, dict) or not isinstance(hook.get('command'), str):
                 continue
 
             command = hook['command']
@@ -307,8 +324,10 @@ class HookValidator:
                 timing = self.EVENT_TIMING[event_type]
 
                 # Check timeout appropriateness
-                for hook in hook_config.get('hooks', []):
+                for hook in self._dict_hooks(hook_config):
                     timeout = hook.get('timeout', 60)
+                    if not isinstance(timeout, (int, float)):
+                        continue
                     if timeout > timing['max_time']:
                         issues.append(ValidationIssue(
                             severity='warning',
@@ -331,7 +350,7 @@ class HookValidator:
         """
         issues = []
         matcher = hook_config.get('matcher', {})
-        hooks = hook_config.get('hooks', [])
+        hooks = self._dict_hooks(hook_config)
 
         # PreToolUse validation
         if event_type == 'PreToolUse':
@@ -443,7 +462,10 @@ class HookValidator:
             for hook in hooks:
                 command = hook.get('command', '')
 
-                if re.search(r'\b(Write|Edit|>|>>|tee)\b', command):
+                # \b around '>' never matches between spaces, so test redirects separately
+                # (not 2>/dev/null, 2>&1 or >&2)
+                if re.search(r'\b(Write|Edit|tee)\b', command) or \
+                        re.search(r'(?<![0-9&])>>?(?!&|\s*/dev/null)', command):
                     issues.append(ValidationIssue(
                         severity='error',
                         message='UserPromptSubmit hook cannot modify files',
@@ -465,8 +487,18 @@ class HookValidator:
         """Validate timeout settings."""
         issues = []
 
-        for idx, hook in enumerate(hook_config.get('hooks', [])):
+        hooks = hook_config.get('hooks', [])
+        for idx, hook in enumerate(hooks if isinstance(hooks, list) else []):
+            if not isinstance(hook, dict):
+                continue
             timeout = hook.get('timeout', 60)
+            if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+                issues.append(ValidationIssue(
+                    severity='error',
+                    message=f'Hook {idx} timeout must be a number, got: {timeout!r}',
+                    fix_suggestion='Use an integer number of seconds, e.g. "timeout": 30'
+                ))
+                continue
 
             if timeout < 1:
                 issues.append(ValidationIssue(
@@ -591,6 +623,38 @@ class HookValidator:
 
         return True
 
+    @staticmethod
+    def _unclosed_quote(command: str) -> str:
+        """Return the quote char left open at the end of command ('' if none).
+
+        Understands quoting: an apostrophe inside double quotes, an escaped quote
+        and a # comment are not unclosed quotes.
+        """
+        state = ''
+        i = 0
+        n = len(command)
+        while i < n:
+            ch = command[i]
+            if state == "'":
+                if ch == "'":
+                    state = ''
+            elif state == '"':
+                if ch == '\\':
+                    i += 1
+                elif ch == '"':
+                    state = ''
+            elif ch == '\\':
+                i += 1
+            elif ch in ('"', "'"):
+                state = ch
+            elif ch == '#' and (i == 0 or command[i - 1].isspace()):
+                nl = command.find('\n', i)
+                if nl == -1:
+                    break
+                i = nl
+            i += 1
+        return state
+
     def _validate_unix_commands(self, command: str) -> List[ValidationIssue]:
         """
         Validate Unix/macOS/Linux command syntax and availability.
@@ -604,15 +668,14 @@ class HookValidator:
         issues = []
 
         # Check for unclosed quotes
-        single_quotes = command.count("'")
-        double_quotes = command.count('"')
-        if single_quotes % 2 != 0:
+        open_quote = self._unclosed_quote(command)
+        if open_quote == "'":
             issues.append(ValidationIssue(
                 severity='error',
                 message='Unclosed single quote in command',
                 fix_suggestion="Check for mismatched single quotes (')"
             ))
-        if double_quotes % 2 != 0:
+        if open_quote == '"':
             issues.append(ValidationIssue(
                 severity='error',
                 message='Unclosed double quote in command',
@@ -660,7 +723,7 @@ class HookValidator:
         }
 
         # Extract commands used
-        used_commands = re.findall(r'\b(\w+)\b', command)
+        used_commands = dict.fromkeys(re.findall(r'\b(\w+)\b', command))  # unique, in order
         for cmd in used_commands:
             if cmd in ['rm', 'rmdir'] and '-rf' in command:
                 issues.append(ValidationIssue(
@@ -696,7 +759,7 @@ class HookValidator:
             ))
 
         # Check for unquoted variables (potential issues)
-        if re.search(r'\$[A-Za-z_][A-Za-z0-9_]*[^"]', command):
+        if re.search(r'(?<!")\$[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_"])', command):
             # Has $VAR not followed by quote (might need quoting)
             issues.append(ValidationIssue(
                 severity='info',
@@ -750,7 +813,7 @@ def validate_hook_file(file_path: str) -> ValidationResult:
                 )]
             )
 
-        with open(file_path_obj, 'r') as f:
+        with open(file_path_obj, 'r', encoding='utf-8') as f:
             content = f.read()
 
         # Validate JSON syntax

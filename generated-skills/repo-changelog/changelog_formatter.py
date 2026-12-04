@@ -190,6 +190,12 @@ class ChangelogFormatter:
         # Apply term replacements for end-users
         if audience == 'end-users':
             description = self._apply_term_replacements(description)
+            # A replacement at the start ("API" -> "service") leaves a lowercase first letter
+            description = description[:1].upper() + description[1:]
+
+        # Cleaning can leave nothing (a description that was only a path or URL)
+        if not description:
+            return ''
 
         # Format as bullet point
         return f"- {description}"
@@ -253,7 +259,10 @@ class ChangelogFormatter:
             total_commits = stats.get('total_commits', 0)
             total_changes = stats.get('total_changes', 0)
             if total_commits or total_changes:
-                lines.append(f"*{total_changes} changes from {total_commits} commits*")
+                lines.append(
+                    f"*{total_changes} {'change' if total_changes == 1 else 'changes'} from "
+                    f"{total_commits} {'commit' if total_commits == 1 else 'commits'}*"
+                )
 
         return '\n'.join(lines)
 
@@ -272,10 +281,20 @@ class ChangelogFormatter:
         # Remove any remaining technical artifacts
         description = self._remove_technical_artifacts(description)
 
+        # Removing a leading path/URL or a trailing one can leave a lowercase start
+        # or a dangling comma
+        description = description.rstrip('.,;:').strip()
+        if description and description[0].islower():
+            description = description[0].upper() + description[1:]
+
         return description
 
     def _remove_technical_artifacts(self, text: str) -> str:
         """Remove technical artifacts from text."""
+        # Remove URLs but keep the description (before the path rule, which would
+        # otherwise cut "//example.com" out of a URL and leave "https:/x")
+        text = re.sub(r'https?://\S+', '', text, flags=re.IGNORECASE)
+
         # Remove file paths
         text = re.sub(r'/[\w/.-]+\.\w+', '', text)
 
@@ -283,10 +302,9 @@ class ChangelogFormatter:
         text = re.sub(r'[A-Z]:\\[\w\\.-]+', '', text)
 
         # Remove git hashes
-        text = re.sub(r'\b[a-f0-9]{7,40}\b', '', text)
-
-        # Remove URLs but keep the description
-        text = re.sub(r'https?://\S+', '', text)
+        # (needs a digit and a letter: plain numbers like 2000000 and words like "defaced"
+        # are not hashes)
+        text = re.sub(r'\b(?=[a-f0-9]*[0-9])(?=[a-f0-9]*[a-f])[a-f0-9]{7,40}\b', '', text)
 
         # Remove extra whitespace
         text = ' '.join(text.split())

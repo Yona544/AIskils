@@ -120,7 +120,10 @@ class DiffParser:
         clean_subject = re.sub(r'^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\(.+?\))?!?:\s*', '', clean_subject, flags=re.IGNORECASE)
 
         # Remove ticket references
-        clean_subject = re.sub(r'\[?[A-Z]+-\d+\]?\s*', '', clean_subject)
+        # (not standards/versions such as UTF-8, SHA-256 or CVE-2024-1234)
+        clean_subject = re.sub(
+            r'\[?\b(?!(?:UTF|ISO|SHA|MD|AES|RSA|DES|TLS|SSL|IPV|WPA|RFC|CVE|HTTP|IEEE|PEP|COVID)-)[A-Z]+-\d+\b\]?\s*',
+            '', clean_subject)
         clean_subject = re.sub(r'#\d+\s*', '', clean_subject)
 
         # Remove WIP, TODO prefixes
@@ -160,19 +163,33 @@ class DiffParser:
         if re.match(r'^revert(\(.+?\))?:', message_lower):
             return 'change'
 
-        # Check for keywords
-        if any(word in message_lower for word in ['add', 'new', 'create', 'implement', 'introduce']):
+        # Check for keywords (whole words with their endings: "address" is not "add",
+        # "prefix" is not "fix", "renewed" is not "new")
+        if self._has_keyword(message_lower, ['add', 'new', 'create', 'implement', 'introduce']):
             return 'feature'
-        if any(word in message_lower for word in ['fix', 'bug', 'issue', 'error', 'crash', 'resolve']):
+        if self._has_keyword(message_lower, ['fix', 'bugfix', 'hotfix', 'bug', 'issue', 'error', 'crash', 'resolve']):
             return 'bugfix'
-        if any(word in message_lower for word in ['improve', 'enhance', 'update', 'upgrade', 'optimize', 'better']):
+        if self._has_keyword(message_lower, ['improve', 'enhance', 'update', 'upgrade', 'optimize', 'better']):
             return 'enhancement'
-        if any(word in message_lower for word in ['remove', 'delete', 'deprecate']):
+        if self._has_keyword(message_lower, ['remove', 'delete', 'deprecate']):
             return 'change'
-        if any(word in message_lower for word in ['breaking', 'migrate', 'migration']):
+        if self._has_keyword(message_lower, ['breaking', 'migrate', 'migration']):
             return 'breaking'
 
         return 'other'
+
+    @staticmethod
+    def _has_keyword(message_lower: str, keywords: List[str]) -> bool:
+        """True if any keyword occurs as a whole word (with a plural/tense ending)."""
+        forms = []
+        for word in keywords:
+            if word.endswith('e'):
+                forms.append(re.escape(word[:-1]) + r'(?:e|es|ed|ing)')
+            elif word.endswith('y'):
+                forms.append(re.escape(word[:-1]) + r'(?:y|ies)')
+            else:
+                forms.append(re.escape(word) + r'(?:s|es|ed|ing)?')
+        return re.search(r'\b(?:' + '|'.join(forms) + r')\b', message_lower) is not None
 
     def _humanize_description(self, text: str) -> str:
         """
@@ -190,9 +207,9 @@ class DiffParser:
 
         # Remove technical terms and make more readable
         replacements = [
-            (r'\bimpl(?:ement(?:ed|s|ation)?)?', 'Added'),
-            (r'\brefactor(?:ed|ing)?', 'Improved'),
-            (r'\boptimiz(?:e|ed|ation)', 'Improved speed of'),
+            (r'\bimpl(?:ement(?:ed|s|ation)?)?\b', 'Added'),
+            (r'\brefactor(?:ed|ing|s)?\b', 'Improved'),
+            (r'\boptimiz(?:ation|ed|ing|es|e)\b', 'Improved speed of'),
             (r'\bapi\b', 'system'),
             (r'\bendpoint\b', 'feature'),
             (r'\bmodule\b', 'component'),
@@ -257,9 +274,17 @@ class DiffParser:
     def _extract_additions(self, diff_content: str) -> List[str]:
         """Extract added lines from diff."""
         additions = []
+        in_hunk = False
+        prev_line = ''
         for line in diff_content.split('\n'):
-            if line.startswith('+') and not line.startswith('+++'):
+            if line.startswith('diff --git'):
+                in_hunk = False  # '+++ b/file' header follows
+            elif line.startswith('@@'):
+                in_hunk = True
+            elif line.startswith('+') and (
+                    not line.startswith('+++') or (in_hunk and not prev_line.startswith('--- '))):
                 additions.append(line[1:])  # Remove the '+' prefix
+            prev_line = line
         return additions
 
     def _looks_like_code(self, text: str) -> bool:
