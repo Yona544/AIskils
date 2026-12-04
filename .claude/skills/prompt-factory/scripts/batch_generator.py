@@ -12,6 +12,7 @@ Usage:
 
 import csv
 import json
+import re
 import argparse
 import concurrent.futures
 from pathlib import Path
@@ -31,7 +32,7 @@ class BatchGenerator:
     def load_csv_batch(self, filepath: str) -> List[Dict[str, Any]]:
         """Load batch configuration from CSV file."""
         configs = []
-        with open(filepath, 'r') as f:
+        with open(filepath, 'r', encoding='utf-8-sig', newline='') as f:
             reader = csv.DictReader(f)
             for row in reader:
                 configs.append(dict(row))
@@ -39,7 +40,7 @@ class BatchGenerator:
 
     def load_json_batch(self, filepath: str) -> List[Dict[str, Any]]:
         """Load batch configuration from JSON file."""
-        with open(filepath, 'r') as f:
+        with open(filepath, 'r', encoding='utf-8') as f:
             data = json.load(f)
 
         # Support both array of configs or object with configs key
@@ -63,14 +64,15 @@ class BatchGenerator:
             result = self.generator.generate(config, format_type, mode)
 
             # Create output filename
-            role_slug = config.get('role', 'assistant').lower().replace(' ', '-')
+            # Keep only filename-safe characters ("UX/UI Designer" must not become a path)
+            role_slug = re.sub(r'[^a-z0-9._-]+', '-', str(config.get('role') or 'assistant').lower()).strip('-') or 'assistant'
             output_file = output_dir / f"{name}-{role_slug}.md"
 
             # Create markdown document
             markdown_doc = create_markdown_document(result, mode)
 
             # Write to file
-            output_file.write_text(markdown_doc)
+            output_file.write_text(markdown_doc, encoding='utf-8')
 
             # Validation summary
             validation_summary = {
@@ -150,7 +152,7 @@ def create_summary_report(summary: Dict[str, Any], output_dir: Path):
 - **Total Prompts:** {summary['total']}
 - **Successful:** {summary['successful']} ✅
 - **Failed:** {summary['failed']} ❌
-- **Success Rate:** {(summary['successful'] / summary['total'] * 100):.1f}%
+- **Success Rate:** {(summary['successful'] / summary['total'] * 100 if summary['total'] else 0):.1f}%
 
 ## Details
 
@@ -173,7 +175,7 @@ def create_summary_report(summary: Dict[str, Any], output_dir: Path):
 
     # Write report
     report_file = output_dir / 'batch-generation-report.md'
-    report_file.write_text(report)
+    report_file.write_text(report, encoding='utf-8')
 
     return report_file
 
@@ -218,7 +220,7 @@ Examples:
     parser.add_argument('--parallel', type=int, default=3,
                        help='Number of parallel workers (default: 3)')
     parser.add_argument('--report', action='store_true',
-                       help='Generate summary report (default: True)')
+                       help='Always generate the summary report (it is also written when a prompt fails)')
 
     args = parser.parse_args()
 

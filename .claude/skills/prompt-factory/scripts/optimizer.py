@@ -306,24 +306,13 @@ class PromptOptimizer:
     def _merge_sections(self, prompt: str) -> str:
         """Merge similar or overlapping sections."""
         # This is a placeholder - actual implementation would need more sophisticated
-        # section analysis
-        self.optimizations_applied.append("Analyzed sections for merging opportunities")
+        # section analysis. The text is unchanged, so nothing is recorded as applied.
         return prompt
 
     def _consolidate_examples(self, prompt: str) -> str:
         """Consolidate excessive examples."""
-        # Find all example sections
-        example_pattern = r'(##?\s*Example\s+\d+[^\#]*?)(?=##|$)'
-        examples = re.findall(example_pattern, prompt, re.IGNORECASE | re.DOTALL)
-
-        if len(examples) > 3:
-            # Keep first 2 and last 1
-            kept_examples = examples[:2] + [examples[-1]]
-
-            # Reconstruct prompt with consolidated examples
-            # This is simplified - actual implementation would be more careful
-            self.optimizations_applied.append(f"Consolidated examples from {len(examples)} to 3")
-
+        # Detection only: the text is not changed, so nothing is recorded as applied
+        # (the report must not claim "Consolidated examples" for an unchanged prompt)
         return prompt
 
     def _clean_formatting(self, prompt: str) -> str:
@@ -514,7 +503,7 @@ Examples:
         parser.error(f"Prompt file not found: {args.prompt}")
 
     print(f"📝 Loading prompt: {prompt_file.name}")
-    prompt_text = prompt_file.read_text()
+    prompt_text = prompt_file.read_text(encoding='utf-8')
 
     optimizer = PromptOptimizer(aggressive=args.aggressive)
 
@@ -535,14 +524,14 @@ Examples:
 
         # Save JSON report
         if args.report:
-            with open(args.report, 'w') as f:
+            with open(args.report, 'w', encoding='utf-8') as f:
                 json.dump(analysis, f, indent=2)
             print(f"\n📊 JSON Report: {args.report}")
 
         # Create markdown report
         report_text = create_optimization_report(analysis=analysis, prompt_file=prompt_file)
         report_file = prompt_file.parent / f"{prompt_file.stem}-analysis.md"
-        report_file.write_text(report_text)
+        report_file.write_text(report_text, encoding='utf-8')
         print(f"📋 Analysis Report: {report_file}")
 
     else:
@@ -567,19 +556,19 @@ Examples:
 
         # Save optimized prompt
         output_file = Path(args.output)
-        output_file.write_text(optimized_prompt)
+        output_file.write_text(optimized_prompt, encoding='utf-8')
         print(f"\n📁 Optimized prompt: {output_file}")
 
         # Save JSON report
         if args.report:
-            with open(args.report, 'w') as f:
+            with open(args.report, 'w', encoding='utf-8') as f:
                 json.dump(result, f, indent=2)
             print(f"📊 JSON Report: {args.report}")
 
         # Create markdown report
         report_text = create_optimization_report(optimization_result=result, prompt_file=prompt_file)
         report_file = output_file.parent / f"{output_file.stem}-optimization-report.md"
-        report_file.write_text(report_text)
+        report_file.write_text(report_text, encoding='utf-8')
         print(f"📋 Optimization Report: {report_file}")
 
         print(f"\n✅ Optimization successful!")

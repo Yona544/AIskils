@@ -67,6 +67,10 @@ class GitAnalyzer:
                 cwd=str(self.repo_path),
                 capture_output=True,
                 text=True,
+                # Git writes UTF-8; the locale codec (cp1252 on Windows, ASCII in a C
+                # locale) fails on non-ASCII names and diffs and the whole call returned "failed"
+                encoding='utf-8',
+                errors='replace',
                 timeout=timeout,
                 # Windows-specific: prevent console window popup
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
@@ -103,10 +107,14 @@ class GitAnalyzer:
     def _normalize_remote_url(self, url: str) -> str:
         """Convert SSH URLs to HTTPS format for linking."""
         # git@github.com:user/repo.git -> https://github.com/user/repo
-        if url.startswith('git@'):
-            url = url.replace('git@', 'https://')
-            url = url.replace('.com:', '.com/')
-            url = url.replace('.org:', '.org/')
+        scp_like = re.match(r'^(?:[\w.-]+@)?([\w.-]+):(?!//)(.+)$', url)
+        ssh_url = re.match(r'^ssh://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.+)$', url)
+        if scp_like and not re.match(r'^[A-Za-z]:[\\/]', url):
+            # git@github.com:user/repo.git (any host) -> https://github.com/user/repo.git
+            url = f"https://{scp_like.group(1)}/{scp_like.group(2)}"
+        elif ssh_url:
+            # ssh://git@github.com/user/repo.git (port dropped) -> https://github.com/user/repo.git
+            url = f"https://{ssh_url.group(1)}/{ssh_url.group(2)}"
         # Remove .git suffix
         if url.endswith('.git'):
             url = url[:-4]
@@ -181,8 +189,10 @@ class GitAnalyzer:
         Returns:
             List of commit dictionaries
         """
-        # Format: hash|short_hash|author|email|date|subject
-        format_str = '%H|%h|%an|%ae|%ai|%s'
+        # Fields are separated by US (0x1f) and commits end with RS (0x1e): '|' is legal in
+        # author names and subjects, and the body (%b) comes along so it needs no extra
+        # `git log` per commit later.
+        format_str = '%H%x1f%h%x1f%an%x1f%ae%x1f%ai%x1f%s%x1f%b%x1e'
 
         args = ['log', f'--pretty=format:{format_str}']
 
@@ -197,11 +207,11 @@ class GitAnalyzer:
             return []
 
         commits = []
-        for line in output.strip().split('\n'):
-            if not line.strip():
+        for record in output.split('\x1e'):
+            if not record.strip():
                 continue
 
-            parts = line.split('|', 5)
+            parts = record.strip('\n').split('\x1f', 6)
             if len(parts) < 6:
                 continue
 
@@ -212,6 +222,7 @@ class GitAnalyzer:
                 'email': parts[3].strip(),
                 'date': parts[4].strip(),
                 'subject': parts[5].strip(),
+                'body': parts[6].strip() if len(parts) > 6 else '',
                 'diff': None,  # Will be populated by get_commit_diff
                 'files_changed': []
             }
@@ -274,8 +285,15 @@ class GitAnalyzer:
     def _count_diff_lines(self, diff: str, prefix: str) -> int:
         """Count lines starting with prefix in diff."""
         count = 0
+        in_hunk = True  # a bare snippet without file headers is all content
         for line in diff.split('\n'):
-            if line.startswith(prefix) and not line.startswith(prefix * 3):
+            if line.startswith(('diff --git ', 'diff --cc ', 'diff --combined ')):
+                in_hunk = False  # '--- a/x' and '+++ b/x' file headers follow
+            elif line.startswith('@@'):
+                in_hunk = True
+            elif in_hunk and line.startswith(prefix):
+                # Inside a hunk every +/- line is content, even '--- x' (a removed
+                # '-- x' SQL comment) or '+++i' (an added '++i')
                 count += 1
         return count
 
@@ -462,7 +480,8 @@ class GitAnalyzer:
             diff_data = self.get_commit_diff(commit['hash'])
 
             # Get commit body
-            body = self.get_commit_body(commit['hash'])
+            # _get_commits already read the body; only commits from elsewhere need a lookup
+            body = commit['body'] if 'body' in commit else self.get_commit_body(commit['hash'])
 
             # Merge into commit
             enriched_commit = {

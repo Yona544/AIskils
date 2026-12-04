@@ -61,7 +61,7 @@ class HookGenerator:
     def _load_templates(self) -> Dict:
         """Load hook templates from JSON file."""
         try:
-            with open(self.templates_path, 'r') as f:
+            with open(self.templates_path, 'r', encoding='utf-8') as f:
                 return json.load(f)
         except FileNotFoundError:
             raise FileNotFoundError(f"Templates file not found: {self.templates_path}")
@@ -265,9 +265,11 @@ class HookGenerator:
         # Remove special characters (only keep alphanumeric and hyphens)
         name = re.sub(r'[^a-z0-9-]', '', name)
 
-        # Add language if not already in name
-        if language and language not in name:
-            name = f"{name}-{language}"
+        # Add language if not already in name (sanitized the same way as the name,
+        # so "Python" or "C++" cannot make the final check below fail)
+        language_slug = re.sub(r'[^a-z0-9-]', '', (language or '').lower().replace(' ', '-'))
+        if language_slug and language_slug not in name:
+            name = f"{name}-{language_slug}"
 
         # Ensure no path traversal sequences
         name = name.replace('..', '').strip('/')
@@ -339,8 +341,10 @@ class HookGenerator:
 
 3. Save the file and restart Claude Code.
 
-### Automated Installation (Future)
-Installation script coming soon.
+### Automated Installation
+```bash
+python3 installer.py install generated-hooks/{requirements.hook_name} user     # or: project
+```
 
 ## Configuration
 
@@ -483,17 +487,18 @@ def generate_hook_from_request(request: str) -> Optional[HookPackage]:
     if not template_name:
         return None
 
-    # Detect language
+    # Detect language (whole words: "go" must not match "django", "ts" not "tests")
     language = 'python'  # default
-    if any(kw in request_lower for kw in ['python', 'py', '.py']):
+    words = set(re.findall(r'\.?[a-z]+', request_lower))
+    if words & {'python', 'py', '.py'}:
         language = 'python'
-    elif any(kw in request_lower for kw in ['javascript', 'js', '.js']):
+    elif words & {'javascript', 'js', '.js'}:
         language = 'javascript'
-    elif any(kw in request_lower for kw in ['typescript', 'ts', '.ts']):
+    elif words & {'typescript', 'ts', '.ts'}:
         language = 'typescript'
-    elif any(kw in request_lower for kw in ['rust', 'rs', '.rs']):
+    elif words & {'rust', 'rs', '.rs'}:
         language = 'rust'
-    elif any(kw in request_lower for kw in ['go', 'golang', '.go']):
+    elif words & {'go', 'golang', '.go'}:
         language = 'go'
 
     # Create requirements

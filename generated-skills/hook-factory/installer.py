@@ -77,7 +77,9 @@ class HookInstaller:
     def _cleanup_old_backups(self, settings_path: Path, keep: int = 5):
         """Keep only the most recent N backups."""
         backup_pattern = f"{settings_path.name}.backup.*"
-        backups = sorted(settings_path.parent.glob(backup_pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+        # Sort by name (timestamp suffix): copy2 keeps the settings file's mtime,
+        # so backups of an unchanged file tie on mtime and the newest could be removed
+        backups = sorted(settings_path.parent.glob(backup_pattern), key=lambda p: p.name, reverse=True)
 
         # Remove old backups beyond keep limit
         for old_backup in backups[keep:]:
@@ -287,9 +289,11 @@ class HookInstaller:
                     return False
 
                 # Remove old version before adding new
+                # hook_entry is a list in generated hook.json files
+                new_entry = hook_entry[0] if isinstance(hook_entry, list) and hook_entry else hook_entry
                 settings['hooks'][event_type] = [
                     h for h in settings['hooks'][event_type]
-                    if not self._is_matching_hook(h, hook_entry)
+                    if not self._is_matching_hook(h, new_entry)
                 ]
 
             # Add hook(s) to event type array
@@ -404,6 +408,9 @@ class HookInstaller:
 
             if not removed:
                 print(f"⚠️  Hook '{hook_name}' not found")
+                # Nothing changed: drop the backup so repeated misses do not rotate out real ones
+                if backup_path and backup_path.exists():
+                    backup_path.unlink()
                 return False
 
             # 4. Save settings
@@ -494,6 +501,11 @@ def main():
     command = sys.argv[1]
     installer = HookInstaller()
 
+    level_arg = {'install': 3, 'uninstall': 3, 'list': 2}.get(command)
+    if level_arg is not None and len(sys.argv) > level_arg and sys.argv[level_arg] not in ('user', 'project'):
+        print(f"Error: Invalid level '{sys.argv[level_arg]}'. Must be 'user' or 'project'")
+        sys.exit(1)
+
     if command == 'install':
         if len(sys.argv) < 3:
             print("Error: hook_path required")
@@ -528,7 +540,8 @@ def main():
             for i, hook in enumerate(hooks, 1):
                 print(f"{i}. {hook['event_type']}")
                 print(f"   Matcher: {hook['matcher']}")
-                print(f"   Command: {hook['command']}...")
+                suffix = "..." if len(hook['command']) >= 100 else ""
+                print(f"   Command: {hook['command']}{suffix}")
                 print(f"   Timeout: {hook['timeout']}s")
                 print()
 

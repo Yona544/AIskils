@@ -56,7 +56,7 @@ class AgentGenerator:
         yaml_frontmatter = self._generate_yaml(config)
 
         # Generate system prompt
-        system_prompt = config.get("system_prompt", "")
+        system_prompt = config.get("system_prompt") or ""
 
         # Combine into complete agent file
         agent_file = f"{yaml_frontmatter}\n{system_prompt}"
@@ -101,7 +101,8 @@ class AgentGenerator:
             YAML frontmatter as string
         """
         name = config["agent_name"]
-        description = config["description"]
+        # A newline would end the single-line frontmatter value early
+        description = " ".join(str(config["description"]).split())
 
         # Get or infer tools
         tools = config.get("tools")
@@ -124,10 +125,10 @@ class AgentGenerator:
             color = self.COLOR_MAP.get(agent_type, "green")
 
         # Get field (domain)
-        field = config.get("field", "general")
+        field = config.get("field") or "general"
 
         # Get expertise level
-        expertise = config.get("expertise", "intermediate")
+        expertise = config.get("expertise") or "intermediate"
 
         # Get MCP tools
         mcp_tools = config.get("mcp_tools", "")

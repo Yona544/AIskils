@@ -176,16 +176,27 @@ def get_term_replacements() -> Dict[str, str]:
     return TERM_REPLACEMENTS
 
 
+def _matches_path(path: str, patterns: List[str]) -> bool:
+    """Directory patterns ('lib/') match whole path segments, so 'src/latest/x' is
+    not 'test/'; suffix patterns ('.html') match anywhere, as before."""
+    slash_path = '/' + path.lower().replace('\\', '/')
+    for pattern in patterns:
+        if pattern.endswith('/'):
+            if '/' + pattern in slash_path:
+                return True
+        elif pattern in slash_path:
+            return True
+    return False
+
+
 def is_user_facing_path(path: str) -> bool:
     """Check if a file path indicates user-facing changes."""
-    path_lower = path.lower()
-    return any(pattern in path_lower for pattern in USER_FACING_PATHS)
+    return _matches_path(path, USER_FACING_PATHS)
 
 
 def is_internal_path(path: str) -> bool:
     """Check if a file path indicates internal/technical changes."""
-    path_lower = path.lower()
-    return any(pattern in path_lower for pattern in INTERNAL_PATHS)
+    return _matches_path(path, INTERNAL_PATHS)
 
 
 def should_include_for_audience(change: Dict, audience: str) -> bool:

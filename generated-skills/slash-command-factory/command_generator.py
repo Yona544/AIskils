@@ -6,6 +6,7 @@ Generates Claude Code slash command .md files with proper YAML frontmatter.
 from typing import Dict, Any, List
 import json
 import os
+import re
 
 
 class SlashCommandGenerator:
@@ -18,7 +19,7 @@ class SlashCommandGenerator:
     def _load_presets(self) -> Dict[str, Any]:
         """Load preset commands from presets.json."""
         presets_path = os.path.join(os.path.dirname(__file__), 'presets.json')
-        with open(presets_path, 'r') as f:
+        with open(presets_path, 'r', encoding='utf-8') as f:
             return json.load(f)
 
     def generate_from_preset(self, preset_name: str) -> Dict[str, Any]:
@@ -114,12 +115,16 @@ class SlashCommandGenerator:
         """
         # Build YAML frontmatter
         frontmatter_lines = ['---']
+        # A newline would end the single-line frontmatter value early
+        description = ' '.join(str(description).split())
         frontmatter_lines.append(f'description: {description}')
 
         if argument_hint:
             frontmatter_lines.append(f'argument-hint: {argument_hint}')
 
         if allowed_tools:
+            if isinstance(allowed_tools, (list, tuple)):
+                allowed_tools = ', '.join(allowed_tools)
             frontmatter_lines.append(f'allowed-tools: {allowed_tools}')
 
         if model:
@@ -158,8 +163,12 @@ class SlashCommandGenerator:
             'build', 'translate', 'audit', 'review', 'process'
         ]
 
-        purpose_lower = purpose.lower()
-        return any(indicator in purpose_lower for indicator in arg_indicators)
+        # Whole words only: "for" must not match "information" or "perform"
+        words = re.findall(r"[a-z]+", purpose.lower())
+        return any(
+            word == indicator or (indicator != 'for' and word.startswith(indicator))
+            for word in words for indicator in arg_indicators
+        )
 
     def _create_argument_hint(self, answers: Dict[str, Any]) -> str:
         """
@@ -211,7 +220,9 @@ class SlashCommandGenerator:
         if answers.get('launches_agents'):
             agents = answers.get('agent_names', [])
             if agents:
-                body_lines.append(f"3. **Launch Agents**:\n")
+                # Continue the numbering of the steps above (1 for 'action', else 2)
+                step_no = 2 if output_type == 'action' else 3
+                body_lines.append(f"{step_no}. **Launch Agents**:\n")
                 for agent in agents:
                     body_lines.append(f"   - Launch {agent} for specialized task\n")
                 body_lines.append("\n")
@@ -227,15 +238,20 @@ class SlashCommandGenerator:
     def _determine_folders(self, answers: Dict[str, Any]) -> List[str]:
         """Determine which supporting folders are needed."""
         folders = []
+        purpose = (answers.get('purpose') or '').lower()
+        tools = answers.get('tools') or ''
+        if isinstance(tools, (list, tuple)):
+            tools = ', '.join(tools)
+        tools = tools.lower()
 
         # Add folders based on command characteristics
-        if 'standard' in answers.get('purpose', '').lower() or 'compliance' in answers.get('purpose', '').lower():
+        if 'standard' in purpose or 'compliance' in purpose:
             folders.append('standards')
 
-        if 'example' in answers.get('purpose', '').lower() or answers.get('output_type') == 'files':
+        if 'example' in purpose or answers.get('output_type') == 'files':
             folders.append('examples')
 
-        if 'script' in answers.get('purpose', '').lower() or 'bash' in answers.get('tools', '').lower():
+        if 'script' in purpose or 'bash' in tools:
             folders.append('scripts')
 
         return folders

@@ -9,6 +9,10 @@ import os
 from typing import Dict, List, Any
 
 
+# $1..$9 as arguments; not money amounts like $15, $5.99 or $1,000
+POSITIONAL_ARG = r'\$[0-9](?![0-9]|[.,][0-9])'
+
+
 class CommandValidator:
     """Validate slash command .md files."""
 
@@ -76,7 +80,7 @@ class CommandValidator:
         issues = []
 
         # Check for positional arguments (not allowed)
-        if re.search(r'\$[0-9]', content):
+        if re.search(POSITIONAL_ARG, content):
             issues.append("Found positional arguments ($1, $2, etc.). Use $ARGUMENTS instead.")
 
         # If uses $ARGUMENTS, should have argument-hint
@@ -192,7 +196,9 @@ class CommandValidator:
         ]
 
         for cmd in bash_commands:
-            base_cmd = cmd.split(':')[0].strip()
+            # "git status:*" -> "git" (first word of the command pattern)
+            parts = cmd.split(':')[0].split()
+            base_cmd = parts[0] if parts else ''
             if base_cmd not in valid_commands:
                 warnings.append(f"⚠️ Command '{base_cmd}' not in official patterns. Verify necessity.")
 
@@ -265,7 +271,7 @@ class CommandValidator:
         errors = []
 
         # Check for positional arguments (CRITICAL - wrong pattern)
-        positional_matches = re.findall(r'\$[0-9]+', command_content)
+        positional_matches = re.findall(POSITIONAL_ARG, command_content)
         if positional_matches:
             errors.append(f"❌ Found positional arguments: {positional_matches}. Official pattern uses $ARGUMENTS")
 
